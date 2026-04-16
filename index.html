@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bowen Dash</title>
+<style>
+  :root {
+    --bg1: #0a1120;
+    --bg2: #14233f;
+    --road: #161a22;
+    --road2: #1d2430;
+    --panel: rgba(8, 12, 22, 0.72);
+    --text: #eef5ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background:
+      radial-gradient(circle at 20% 20%, rgba(121,231,255,0.10), transparent 24%),
+      radial-gradient(circle at 80% 0%, rgba(255,125,125,0.10), transparent 22%),
+      linear-gradient(180deg, var(--bg2), var(--bg1));
+    color: var(--text);
+    font-family: Arial, Helvetica, sans-serif;
+    overflow: hidden;
+  }
+  .wrap { width: min(1100px, 100vw); padding: 18px; }
+  .topbar {
+    display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; margin-bottom: 12px;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 18px;
+    padding: 12px 16px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 18px 48px rgba(0,0,0,0.28);
+  }
+  .title { font-size: 28px; font-weight: 700; }
+  .subtitle { margin-top: 4px; font-size: 14px; opacity: 0.8; }
+  .hud { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .stat {
+    min-width: 110px; text-align: center; background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 10px 12px;
+  }
+  .label { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; opacity: 0.72; }
+  .value { margin-top: 4px; font-size: 22px; font-weight: 700; }
+  canvas {
+    width: 100%; height: auto; display: block; border-radius: 24px;
+    border: 1px solid rgba(255,255,255,0.10);
+    background: linear-gradient(180deg, #17335d 0%, #16253d 42%, #0d1219 100%);
+    box-shadow: 0 24px 80px rgba(0,0,0,0.42);
+  }
+  .bottom {
+    margin-top: 12px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center;
+  }
+  .help { font-size: 14px; opacity: 0.82; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  button {
+    border: none; border-radius: 14px; padding: 12px 18px; font-size: 15px; font-weight: 700;
+    color: #08111f; background: linear-gradient(180deg, #9df0ff, #65d7ff); cursor: pointer;
+    box-shadow: 0 10px 24px rgba(101,215,255,0.22);
+  }
+  .mobile { margin-top: 12px; display: none; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .mobile button { min-width: 84px; font-size: 18px; }
+  @media (max-width: 800px) { .mobile { display: flex; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="panel">
+      <div class="title">Bowen Dash</div>
+      <div class="subtitle">Lanes, jumps, coins, cleaner readability. Obstacles are red crates, coins are bright gold rings.</div>
+    </div>
+    <div class="hud panel">
+      <div class="stat"><div class="label">Score</div><div class="value" id="scoreValue">0</div></div>
+      <div class="stat"><div class="label">Coins</div><div class="value" id="coinsValue">0</div></div>
+      <div class="stat"><div class="label">Best</div><div class="value" id="bestValue">0</div></div>
+      <div class="stat"><div class="label">Streak</div><div class="value" id="streakValue">0</div></div>
+    </div>
+  </div>
+  <canvas id="game" width="980" height="600"></canvas>
+  <div class="bottom">
+    <div class="help">Controls: A / D or ← / → move • W / Space / ↑ jump • Enter restart</div>
+    <div class="actions"><button id="restartBtn">Restart Run</button></div>
+  </div>
+  <div class="mobile">
+    <button id="leftBtn">←</button>
+    <button id="jumpBtn">↑</button>
+    <button id="rightBtn">→</button>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('scoreValue');
+const coinsEl = document.getElementById('coinsValue');
+const bestEl = document.getElementById('bestValue');
+const streakEl = document.getElementById('streakValue');
+const restartBtn = document.getElementById('restartBtn');
+const leftBtn = document.getElementById('leftBtn');
+const rightBtn = document.getElementById('rightBtn');
+const jumpBtn = document.getElementById('jumpBtn');
+
+const W = canvas.width;
+const H = canvas.height;
+const horizonY = 95;
+const roadTopY = 170;
+const baseGroundY = 505;
+const lanePositions = [W * 0.30, W * 0.50, W * 0.70];
+const gravity = 0.75;
+const jumpPower = 14;
+let game;
+
+function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+function rand(min, max) { return Math.random() * (max - min) + min; }
+function choose(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function perspectiveScale(z) { return 1 / Math.max(0.12, z + 0.18); }
+function roadYFromZ(z) { return horizonY + (1 - z) * 360; }
+function laneX(lane, z) {
+  const center = W / 2;
+  const nearSpread = 250;
+  const farSpread = 92;
+  const t = 1 - clamp(z, 0, 1);
+  const spread = farSpread + (nearSpread - farSpread) * t;
+  return center + (lane - 1) * spread;
+}
+function updateHud() {
+  scoreEl.textContent = Math.floor(game.score);
+  coinsEl.textContent = game.coins;
+  bestEl.textContent = game.best;
+  streakEl.textContent = game.streak;
+}
+function makeGame() {
+  return {
+    started: false, over: false, score: 0, coins: 0, streak: 0,
+    best: Number(localStorage.getItem('bowenDashBest') || 0),
+    speed: 3.5, accel: 0.00012, roadOffset: 0,
+    spawnTimer: 120, coinTimer: 78, sideTimer: 18,
+    difficulty: 0, flash: 0, cameraShake: 0, nearMissText: 0,
+    sideDeco: [], particles: [], obstacles: [], coinsArr: [],
+    player: {
+      lane: 1, targetLane: 1, x: lanePositions[1], bob: 0, lean: 0,
+      y: 0, vy: 0, jumping: false
+    }
+  };
+}
+function resetGame() { game = makeGame(); updateHud(); }
+function restart() { resetGame(); }
+function moveLane(dir) {
+  if (game.over) return;
+  const p = game.player;
+  p.targetLane = clamp(p.targetLane + dir, 0, 2);
+  if (!game.started) game.started = true;
+}
+function jump() {
+  if (game.over) return;
+  const p = game.player;
+  if (!game.started) game.started = true;
+  if (!p.jumping) {
+    p.jumping = true;
+    p.vy = -jumpPower;
+  }
+}
+function spawnParticle(x, y, color, power = 1) {
+  for (let i = 0; i < 8; i++) {
+    game.particles.push({ x, y, vx: rand(-2.3, 2.3) * power, vy: rand(-2.8, -0.8) * power, life: rand(22, 36), color });
+  }
+}
+function spawnObstaclePattern() {
+  const patterns = [
+    [{ lane: 0 }], [{ lane: 1 }], [{ lane: 2 }],
+    [{ lane: 0 }, { lane: 1 }], [{ lane: 1 }, { lane: 2 }], [{ lane: 0 }, { lane: 2 }],
+    (() => { const gap = Math.floor(rand(0, 3)); return [0,1,2].filter(l => l !== gap).map(lane => ({ lane })); })()
+  ];
+  const pattern = choose(patterns);
+  for (const item of pattern) game.obstacles.push({ lane: item.lane, z: 1.34, passed: false, hit: false, wobble: rand(0, Math.PI * 2) });
+}
+function spawnCoinPattern() {
+  const type = Math.random();
+  if (type < 0.65) {
+    const lane = Math.floor(rand(0, 3));
+    const count = Math.floor(rand(3, 6));
+    for (let i = 0; i < count; i++) game.coinsArr.push({ lane, z: 1.45 + i * 0.16, taken: false, spin: rand(0, Math.PI * 2) });
+  } else {
+    for (let lane = 0; lane < 3; lane++) game.coinsArr.push({ lane, z: 1.35 + lane * 0.10, taken: false, spin: rand(0, Math.PI * 2) });
+  }
+}
+function spawnSideDecor() {
+  game.sideDeco.push({ side: Math.random() < 0.5 ? 'left' : 'right', kind: Math.random() < 0.55 ? 'tower' : 'lamp', z: 1.18 });
+}
+function triggerGameOver() {
+  game.over = true; game.flash = 1; game.cameraShake = 10;
+  game.best = Math.max(game.best, Math.floor(game.score));
+  localStorage.setItem('bowenDashBest', String(game.best));
+  updateHud();
+}
+function update() {
+  if (game.over) { game.flash *= 0.92; game.cameraShake *= 0.86; }
+  const p = game.player;
+  p.x += (lanePositions[p.targetLane] - p.x) * 0.18;
+  p.bob += game.started && !game.over ? 0.12 + game.speed * 0.012 : 0.05;
+  p.lean += ((p.targetLane - 1) * 0.25 - p.lean) * 0.12;
+  if (p.jumping) {
+    p.vy += gravity;
+    p.y += p.vy;
+    if (p.y >= 0) { p.y = 0; p.vy = 0; p.jumping = false; }
+  }
+  for (const particle of game.particles) {
+    particle.x += particle.vx; particle.y += particle.vy; particle.vy += 0.08; particle.life -= 1;
+  }
+  game.particles = game.particles.filter(p => p.life > 0);
+  if (game.nearMissText > 0) game.nearMissText -= 1;
+  if (!game.started || game.over) { updateHud(); return; }
+  game.score += 0.13 + game.speed * 0.03;
+  game.speed += game.accel;
+  game.difficulty += 0.0014;
+  game.roadOffset += game.speed;
+  game.spawnTimer -= 1; game.coinTimer -= 1; game.sideTimer -= 1;
+  if (game.spawnTimer <= 0) { spawnObstaclePattern(); game.spawnTimer = Math.max(82, 128 - game.difficulty * 2 + rand(-8, 14)); }
+  if (game.coinTimer <= 0) { spawnCoinPattern(); game.coinTimer = rand(90, 150); }
+  if (game.sideTimer <= 0) { spawnSideDecor(); game.sideTimer = rand(18, 32); }
+  for (const obs of game.obstacles) { obs.z -= game.speed * 0.00195; obs.wobble += 0.06; }
+  for (const coin of game.coinsArr) { coin.z -= game.speed * 0.00195; coin.spin += 0.17; }
+  for (const deco of game.sideDeco) deco.z -= game.speed * 0.00155;
+  game.obstacles = game.obstacles.filter(o => o.z > -0.22);
+  game.coinsArr = game.coinsArr.filter(c => c.z > -0.2 && !c.taken);
+  game.sideDeco = game.sideDeco.filter(d => d.z > -0.25);
+  for (const obs of game.obstacles) {
+    if (obs.hit) continue;
+    if (!obs.passed && obs.z < 0.16 && obs.lane !== p.targetLane) {
+      obs.passed = true; game.streak += 1;
+      if (obs.z < 0.11) { game.score += 8; game.nearMissText = 28; }
+    }
+    if (obs.z < 0.068 && obs.z > -0.012 && obs.lane === p.targetLane && p.y > -34) {
+      obs.hit = true;
+      spawnParticle(p.x, baseGroundY - 28 + p.y, '#ff8a8a', 1.8);
+      triggerGameOver(); break;
+    }
+  }
+  for (const coin of game.coinsArr) {
+    if (coin.taken) continue;
+    if (coin.lane === p.targetLane && coin.z < 0.13 && coin.z > 0.02) {
+      coin.taken = true; game.coins += 1; game.score += 18;
+      spawnParticle(p.x, baseGroundY - 52 + p.y, '#ffd86b', 0.9);
+    }
+  }
+  updateHud();
+}
+function drawBackground() {
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#1b3d70'); sky.addColorStop(0.42, '#1a2945'); sky.addColorStop(1, '#0b1118');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,0.045)';
+  for (let i = 0; i < 70; i++) {
+    const x = (i * 137 + game.roadOffset * 0.08) % (W + 120) - 60;
+    const y = 18 + (i * 31) % 150;
+    ctx.fillRect(x, y, 2, 2);
+  }
+  ctx.fillStyle = 'rgba(255,236,170,0.10)';
+  ctx.beginPath(); ctx.arc(W * 0.84, 78, 48, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#11192a';
+  for (let i = 0; i < 12; i++) {
+    const x = i * 90 + ((game.roadOffset * 0.18) % 90) - 90;
+    const h = 70 + (i % 4) * 30;
+    ctx.fillRect(x, roadTopY - h + 30, 52, h);
+  }
+}
+function drawRoad() {
+  ctx.fillStyle = '#10141c';
+  ctx.beginPath(); ctx.moveTo(W * 0.20, roadTopY); ctx.lineTo(W * 0.80, roadTopY); ctx.lineTo(W * 0.98, H); ctx.lineTo(W * 0.02, H); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#161d28';
+  ctx.beginPath(); ctx.moveTo(W * 0.24, roadTopY + 6); ctx.lineTo(W * 0.76, roadTopY + 6); ctx.lineTo(W * 0.90, H); ctx.lineTo(W * 0.10, H); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.10)'; ctx.lineWidth = 2;
+  for (let i = 1; i <= 2; i++) {
+    const t = i / 3; ctx.beginPath(); ctx.moveTo(W * (0.24 + (0.52 * t)), roadTopY + 6); ctx.lineTo(W * (0.10 + (0.80 * t)), H); ctx.stroke();
+  }
+  for (let i = 0; i < 15; i++) {
+    const z = ((i / 15) + game.roadOffset * 0.00115) % 1;
+    const y = roadYFromZ(z);
+    const width = 18 + (1 - z) * 28;
+    const height = 6 + (1 - z) * 12;
+    ctx.fillStyle = 'rgba(255,255,255,0.90)';
+    ctx.fillRect(W/2 - width/2, y, width, height);
+  }
+}
+function drawSideDecor(item) {
+  const scale = perspectiveScale(item.z) * 0.22;
+  const y = roadYFromZ(item.z);
+  const x = item.side === 'left' ? W * 0.16 - (1 - item.z) * 240 : W * 0.84 + (1 - item.z) * 240;
+  ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
+  if (item.kind === 'tower') {
+    ctx.fillStyle = '#1d2635'; ctx.fillRect(-26, -120, 52, 120);
+    ctx.fillStyle = '#79e7ff';
+    for (let i = 0; i < 5; i++) { ctx.fillRect(-16, -108 + i * 20, 8, 8); ctx.fillRect(8, -108 + i * 20, 8, 8); }
+  } else {
+    ctx.fillStyle = '#5f6875'; ctx.fillRect(-5, -80, 10, 80);
+    ctx.fillStyle = 'rgba(255,236,170,0.70)'; ctx.beginPath(); ctx.arc(0, -88, 18, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawCoin(coin) {
+  const scale = perspectiveScale(coin.z) * 0.20;
+  const x = laneX(coin.lane, coin.z);
+  const y = roadYFromZ(coin.z) - 68;
+  ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale); ctx.rotate(Math.sin(coin.spin) * 0.36);
+  ctx.shadowColor = '#ffd86b'; ctx.shadowBlur = 18;
+  ctx.strokeStyle = '#ffd86b'; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = '#fff2ad'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.restore();
+}
+function drawObstacle(obs) {
+  const scale = perspectiveScale(obs.z) * 0.28;
+  const x = laneX(obs.lane, obs.z);
+  const y = roadYFromZ(obs.z) + 6;
+  ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
+  ctx.fillStyle = 'rgba(0,0,0,0.20)'; ctx.beginPath(); ctx.ellipse(0, 10, 36, 12, 0, 0, Math.PI * 2); ctx.fill();
+  const g = ctx.createLinearGradient(0, -58, 0, 0);
+  g.addColorStop(0, '#ff8b8b'); g.addColorStop(1, '#9a3939');
+  ctx.fillStyle = g; ctx.fillRect(-28, -52, 56, 44);
+  ctx.fillStyle = '#ffd2d2'; ctx.fillRect(-22, -44, 44, 8);
+  ctx.fillRect(-20, -28, 40, 6);
+  ctx.fillStyle = '#5f2323'; ctx.fillRect(-32, -8, 64, 10);
+  ctx.restore();
+}
+function drawBowen() {
+  const p = game.player;
+  const x = p.x;
+  const bounce = Math.sin(p.bob) * 2.4;
+  const run = Math.sin(p.bob * 1.1) * 7;
+  ctx.save();
+  ctx.translate(x, baseGroundY + p.y + bounce);
+  ctx.rotate(p.lean * 0.10);
+  ctx.fillStyle = 'rgba(121,231,255,0.18)'; ctx.beginPath(); ctx.ellipse(0, 14, 26, 10, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#ecfbff'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.shadowColor = '#79e7ff'; ctx.shadowBlur = 18;
+  ctx.beginPath(); ctx.arc(0, -76, 13, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -61); ctx.lineTo(0, -24); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -54); ctx.lineTo(-16, -40 + run * 0.18); ctx.moveTo(0, -54); ctx.lineTo(16, -40 - run * 0.18); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -24); ctx.lineTo(-13, 8 - run * 0.35); ctx.moveTo(0, -24); ctx.lineTo(13, 8 + run * 0.35); ctx.stroke();
+  ctx.shadowBlur = 0; ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,0.72)'; ctx.font = '700 14px Arial'; ctx.textAlign = 'center'; ctx.fillText('Bowen', x, baseGroundY + p.y - 98); ctx.textAlign = 'left';
+}
+function drawParticles() {
+  for (const p of game.particles) {
+    ctx.globalAlpha = Math.max(0, p.life / 36); ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+function drawStartOverlay() {
+  if (game.started || game.over) return;
+  ctx.fillStyle = 'rgba(0,0,0,0.32)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff'; ctx.font = '700 54px Arial'; ctx.textAlign = 'center'; ctx.fillText('Bowen Dash', W/2, H/2 - 30);
+  ctx.font = '22px Arial'; ctx.fillStyle = 'rgba(255,255,255,0.94)'; ctx.fillText('Now with jumping. Dodge or jump over red crates.', W/2, H/2 + 16);
+  ctx.font = '17px Arial'; ctx.fillStyle = 'rgba(255,255,255,0.72)'; ctx.fillText('Press A / D / W or arrow keys to start.', W/2, H/2 + 52); ctx.textAlign = 'left';
+}
+function drawGameOver() {
+  if (!game.over) return;
+  ctx.fillStyle = `rgba(0,0,0,${0.48 + game.flash * 0.14})`; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,125,125,0.10)'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = '700 50px Arial'; ctx.fillText('Game Over', W/2, 210);
+  ctx.font = '22px Arial'; ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillText(`Score: ${Math.floor(game.score)}   •   Coins: ${game.coins}   •   Best: ${game.best}`, W/2, 255);
+  ctx.font = '18px Arial'; ctx.fillStyle = 'rgba(255,255,255,0.72)'; ctx.fillText('Press Enter or Restart Run', W/2, 292); ctx.textAlign = 'left';
+}
+function drawFloatingText() {
+  if (game.nearMissText <= 0 || game.over) return;
+  ctx.fillStyle = 'rgba(127,242,165,' + (game.nearMissText / 28) + ')';
+  ctx.font = '700 24px Arial'; ctx.textAlign = 'center'; ctx.fillText('NEAR MISS +8', W / 2, 140 - (28 - game.nearMissText) * 0.8); ctx.textAlign = 'left';
+}
+function render() {
+  const shakeX = game.cameraShake ? rand(-game.cameraShake, game.cameraShake) : 0;
+  const shakeY = game.cameraShake ? rand(-game.cameraShake * 0.5, game.cameraShake * 0.5) : 0;
+  ctx.save(); ctx.translate(shakeX, shakeY);
+  drawBackground(); drawRoad();
+  const allRoadThings = [];
+  for (const coin of game.coinsArr) allRoadThings.push({ type: 'coin', z: coin.z, ref: coin });
+  for (const obs of game.obstacles) allRoadThings.push({ type: 'obstacle', z: obs.z, ref: obs });
+  allRoadThings.sort((a, b) => b.z - a.z);
+  for (const deco of [...game.sideDeco].sort((a, b) => b.z - a.z)) drawSideDecor(deco);
+  for (const item of allRoadThings) { if (item.type === 'coin') drawCoin(item.ref); else drawObstacle(item.ref); }
+  drawBowen(); drawParticles(); drawFloatingText();
+  if (game.flash > 0.01) { ctx.fillStyle = `rgba(255,255,255,${0.18 * game.flash})`; ctx.fillRect(0, 0, W, H); }
+  drawStartOverlay(); drawGameOver();
+  ctx.restore();
+}
+function loop() { update(); render(); requestAnimationFrame(loop); }
+window.addEventListener('keydown', (e) => {
+  const key = e.key.toLowerCase();
+  if (["arrowleft", "arrowright", "arrowup", "a", "d", "w", " "].includes(key)) e.preventDefault();
+  if (game.over && e.key === 'Enter') { restart(); return; }
+  if (key === 'a' || e.key === 'ArrowLeft') moveLane(-1);
+  if (key === 'd' || e.key === 'ArrowRight') moveLane(1);
+  if (key === 'w' || e.key === 'ArrowUp' || key === ' ') jump();
+}, { passive: false });
+restartBtn.addEventListener('click', restart);
+leftBtn.addEventListener('click', () => moveLane(-1));
+rightBtn.addEventListener('click', () => moveLane(1));
+jumpBtn.addEventListener('click', jump);
+canvas.addEventListener('touchstart', (e) => {
+  if (!game.started) game.started = true;
+  const touch = e.touches[0];
+  const rect = canvas.getBoundingClientRect();
+  const x = touch.clientX - rect.left;
+  const y = touch.clientY - rect.top;
+  if (y < rect.height * 0.55) jump();
+  else if (x < rect.width / 2) moveLane(-1);
+  else moveLane(1);
+}, { passive: true });
+resetGame(); loop();
+</script>
+</body>
+</html>
